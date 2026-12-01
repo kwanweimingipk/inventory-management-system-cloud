@@ -62,40 +62,94 @@ def fetch_products(search="", category="All"):
     return q.execute().data or []
 
 
-# Product ID 自动编号：A001、A002、B001
-def generate_product_code(category):
-    products = fetch_products()
+# 【类别选项查询】读取数据库中已有的产品类别，并整理成下拉菜单选项。
+def fetch_categories():
+    rows = db().table("products").select("category").execute().data or []
+    return sorted({r["category"] for r in rows})
 
-    # 找出相同 Category 已经使用的字母
+
+# 【Product ID 自动编号】保留数据库内部数字 id，另设 A001/B001 格式供用户查看。
+def product_code_prefix(category, products=None, exclude_id=None):
+    """Return the stable letter already used by this category, or allocate a free letter."""
+    products = products if products is not None else fetch_products()
     same_category = [
         p for p in products
-        if p["category"].strip().lower() == category.strip().lower()
+        if p.get("category", "").strip().casefold() == category.strip().casefold()
+        and p.get("id") != exclude_id
         and p.get("product_code")
     ]
-
     if same_category:
-        prefix = same_category[0]["product_code"][0]
-    else:
-        used_letters = {
-            p["product_code"][0]
-            for p in products if p.get("product_code")
-        }
-        prefix = next(
-            letter for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            if letter not in used_letters
-        )
+        return same_category[0]["product_code"][0]
 
-    # 找出相同字母已经使用的数字
-    numbers = [
-        int(p["product_code"][1:])
+    used = {
+        p["product_code"][0]
         for p in products
-        if p.get("product_code", "").startswith(prefix)
-        and p["product_code"][1:].isdigit()
-    ]
+        if p.get("product_code") and p.get("id") != exclude_id
+    }
+    for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        if letter not in used:
+            return letter
+    raise ValueError("There are more than 26 active product categories. Add a category-code mapping before creating another category.")
 
-    next_number = max(numbers, default=0) + 1
 
-    return f"{prefix}{next_number:03d}"
+def generate_product_code(category, products=None, exclude_id=None):
+    """Generate the next unused three-digit number for the category's letter."""
+    products = products if products is not None else fetch_products()
+    prefix = product_code_prefix(category, products, exclude_id=exclude_id)
+    used_numbers = []
+    for product in products:
+        if product.get("id") == exclude_id:
+            continue
+        code = str(product.get("product_code") or "")
+        if code.startswith(prefix) and code[1:].isdigit():
+            used_numbers.append(int(code[1:]))
+    return f"{prefix}{max(used_numbers, default=0) + 1:03d}"
+
+
+def ensure_product_codes():
+    """Backfill Product IDs for existing rows once the product_code column has been added."""
+    products = fetch_products()
+    missing = [p for p in products if not p.get("product_code")]
+    if not missing:
+        return
+
+    # Allocate category letters consistently for the initial migration.
+    category_order = sorted({p["category"].strip() for p in missing}, key=str.casefold)
+    used_letters = {
+        str(p["product_code"])[0]
+        for p in products if p.get("product_code")
+    }
+    category_prefixes = {
+        p["category"].strip().casefold(): str(p["product_code"])[0]
+        for p in products if p.get("product_code")
+    }
+
+    for category in category_order:
+        key = category.casefold()
+        if key not in category_prefixes:
+            available = next((letter for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if letter not in used_letters), None)
+            if available is None:
+                raise ValueError("Cannot assign Product ID: the system supports up to 26 active categories.")
+            category_prefixes[key] = available
+            used_letters.add(available)
+
+        prefix = category_prefixes[key]
+        category_rows = sorted(
+            [p for p in missing if p["category"].strip().casefold() == key],
+            key=lambda item: int(item["id"])
+        )
+        existing_numbers = [
+            int(str(p["product_code"])[1:])
+            for p in products
+            if p.get("product_code") and str(p["product_code"]).startswith(prefix)
+            and str(p["product_code"])[1:].isdigit()
+        ]
+        next_number = max(existing_numbers, default=0) + 1
+
+        for product in category_rows:
+            code = f"{prefix}{next_number:03d}"
+            db().table("products").update({"product_code": code}).eq("id", int(product["id"])).execute()
+            next_number += 1
 
 
 # 【供应商资料整理】把供应商文字或列表统一转换成去重后的供应商名称列表。
@@ -118,19 +172,9 @@ def fetch_product(product_id):
 
 # 【新增产品】保存产品资料、初始库存和供应商；初始库存大于 0 时同时建立入库交易记录。
 def add_product(name, category, quantity, min_stock, price, suppliers, username):
-
-    product_code = generate_product_code(category)
-
-    payload = {
-        "product_code": product_code,
-        "name": name.strip(),
-        "category": category.strip(),
-        "quantity": int(quantity),
-        "min_stock": int(min_stock),
-        "price": float(price),
-        "suppliers": ", ".join(parse_suppliers(suppliers)),
-        "created_at": now_text()}
-
+    product_code = generate_product_code(category.strip())
+    payload = {"product_code": product_code, "name": name.strip(), "category": category.strip(), "quantity": int(quantity),
+               "min_stock": int(min_stock), "price": float(price), "suppliers": ", ".join(parse_suppliers(suppliers)), "created_at": now_text()}
     row = db().table("products").insert(payload).execute().data[0]
     if int(quantity) > 0:
         db().table("transactions").insert({
@@ -142,8 +186,14 @@ def add_product(name, category, quantity, min_stock, price, suppliers, username)
 
 # 【编辑产品】更新产品名称、类别、最低库存、价格及供应商资料。
 def update_product(product_id, name, category, min_stock, price, suppliers):
-    db().table("products").update({"name": name.strip(), "category": category.strip(),
-        "min_stock": int(min_stock), "price": float(price), "suppliers": ", ".join(parse_suppliers(suppliers))}).eq("id", int(product_id)).execute()
+    current = fetch_product(product_id)
+    if not current:
+        raise ValueError("The selected product could not be found.")
+    update_data = {"name": name.strip(), "category": category.strip(),
+        "min_stock": int(min_stock), "price": float(price), "suppliers": ", ".join(parse_suppliers(suppliers))}
+    if current.get("category", "").strip().casefold() != category.strip().casefold():
+        update_data["product_code"] = generate_product_code(category.strip(), exclude_id=int(product_id))
+    db().table("products").update(update_data).eq("id", int(product_id)).execute()
 
 
 # 【删除产品】根据产品 ID 从数据库删除指定产品。
@@ -402,7 +452,9 @@ def dashboard_page():
         st.caption("Products at or below their minimum stock level are listed below.")
         if low:
             st.warning(f"{len(low)} product(s) are at or below minimum stock.")
-            st.dataframe(pd.DataFrame(low), use_container_width=True, hide_index=True)
+            low_df = pd.DataFrame(low).rename(columns={"product_code": "Product ID", "name": "Product", "category": "Category", "quantity": "Current Stock", "min_stock": "Minimum Stock"})
+            display_cols = [c for c in ["Product ID", "Product", "Category", "Current Stock", "Minimum Stock"] if c in low_df.columns]
+            st.dataframe(low_df[display_cols], use_container_width=True, hide_index=True)
         else:
             st.success("All products are above their minimum stock level.")
     st.divider()
@@ -411,7 +463,8 @@ def dashboard_page():
         if products:
             summary_df = pd.DataFrame(products)
             summary_df["Stock Value (RM)"] = (summary_df["quantity"] * summary_df["price"]).round(2)
-            st.dataframe(summary_df[["name", "category", "quantity", "min_stock", "Stock Value (RM)"]],
+            summary_df = summary_df.rename(columns={"product_code": "Product ID", "name": "Product", "category": "Category", "quantity": "Quantity", "min_stock": "Minimum Stock"})
+            st.dataframe(summary_df[["Product ID", "Product", "Category", "Quantity", "Minimum Stock", "Stock Value (RM)"]],
                          use_container_width=True, hide_index=True)
         else:
             st.info("No products have been added yet.")
@@ -428,22 +481,10 @@ def product_page():
     products = fetch_products(search, category)
     if products:
         df = pd.DataFrame(products)
-
-        df["Stock Value (RM)"] = (
-            df["quantity"] * df["price"]).round(2)
-
-        df["Status"] = df.apply(
-            lambda r: "LOW STOCK"
-            if r["quantity"] <= r["min_stock"] else "OK",
-            axis=1)
-
-        df = df.rename(columns={
-            "product_code": "Product ID",
-            "name": "Product",
-            "category": "Category"})
-
+        df["Stock Value (RM)"] = (df["quantity"] * df["price"]).round(2)
+        df["Status"] = df.apply(lambda r: "LOW STOCK" if r["quantity"] <= r["min_stock"] else "OK", axis=1)
+        df = df.rename(columns={"product_code": "Product ID", "name": "Product", "category": "Category"})
         df = df.drop(columns=["id"], errors="ignore")
-
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
         st.info("No products match your search.")
@@ -490,7 +531,7 @@ def product_page():
         elif not products:
             st.info("There are no products to edit.")
         else:
-            options = {f'{p.get("product_code", p["id"])} | {p["name"]}': p["id"]for p in fetch_products()}
+            options = {f'{p.get("product_code", p["id"])} | {p["name"]}': p["id"] for p in fetch_products()}
             chosen = st.selectbox("Select product", list(options.keys()), key="edit_product_select")
             p = fetch_product(options[chosen])
             with st.form("edit_product_form"):
@@ -520,29 +561,19 @@ def product_page():
                 update_product(p["id"], new_name, new_category, int(new_min), float(new_price), new_suppliers)
                 st.success("Product updated.")
                 st.rerun()
-            else:
-                if user["role"] != "admin":
-                    st.info("Only administrators can delete products.")
-                elif not products:
-                    st.info("There are no products to delete.")
-                else:
-                    opts = {
-                    f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p["id"]
-                    for p in fetch_products()}
-
-                    selected = st.selectbox(
-                    "Select product",
-                    list(opts.keys()),
-                    key="delete_product_select")
-
-                    confirm = st.checkbox(
-                    "I understand this product will be deleted.",
-                    key="confirm_delete_product")
-
-                if st.button("Delete selected product", type="primary", disabled=not confirm):
-                    delete_product(opts[selected])
-                    st.success("Product deleted.")
-                    st.rerun()
+    else:
+        if user["role"] != "admin":
+            st.info("Only administrators can delete products.")
+        elif not products:
+            st.info("There are no products to delete.")
+        else:
+            opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p["id"] for p in fetch_products()}
+            selected = st.selectbox("Select product", list(opts.keys()), key="delete_product_select")
+            confirm = st.checkbox("I understand this product will be deleted.", key="confirm_delete_product")
+            if st.button("Delete selected product", type="primary", disabled=not confirm):
+                delete_product(opts[selected])
+                st.success("Product deleted.")
+                st.rerun()
 
 
 # 【Inbound / Outbound 入库出库页面】选择产品、供应商、进出库类型和数量，并提交库存交易。
@@ -552,8 +583,7 @@ def stock_page():
     if not products:
         st.info("Add a product before recording stock movement.")
         return
-        opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p
-           for p in products}
+    opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p for p in products}
     # Keep product and supplier selectors outside the form so supplier options
     # update immediately when a different product is selected.
     selected = st.selectbox("Product", list(opts.keys()), key="stock_product_select")
@@ -611,6 +641,9 @@ def restock_page():
     rows = restock_data()
     if rows:
         df = pd.DataFrame(rows)
+        product_codes = {p["id"]: p.get("product_code", p["id"]) for p in fetch_products()}
+        df["ID"] = df["ID"].map(product_codes).fillna(df["ID"])
+        df = df.rename(columns={"ID": "Product ID"})
         st.dataframe(df, use_container_width=True, hide_index=True)
         need = df[df["Recommended Reorder Quantity"] > 0]
         if not need.empty:
@@ -627,10 +660,12 @@ def history_page():
         return
 
     df = pd.DataFrame(txs)
+    product_code_map = {p["id"]: p.get("product_code", "") for p in fetch_products()}
+    df["Product ID"] = df["product_id"].map(product_code_map).fillna("")
     df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce")
     df["kind"] = df["kind"].map({"IN": "Incoming", "OUT": "Outgoing"})
     df = df.rename(columns={
-        "id": "ID", "created_at": "Date / Time", "product_name": "Product",
+        "id": "Transaction ID", "created_at": "Date / Time", "product_name": "Product",
         "kind": "Type", "quantity": "Quantity", "price": "Unit Price (RM)",
         "note": "Supplier", "username": "User"
     })
@@ -709,6 +744,7 @@ def main():
     </style>""", unsafe_allow_html=True)
     try:
         db_client()  # fail early with a clear message if cloud DB settings are missing
+        ensure_product_codes()
     except Exception as e:
         st.error("Cloud database is not configured. Add SUPABASE_URL and SUPABASE_KEY in Streamlit app Secrets.")
         st.code(str(e))
