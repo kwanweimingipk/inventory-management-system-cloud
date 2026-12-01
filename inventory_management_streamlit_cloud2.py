@@ -64,6 +64,35 @@ def fetch_products(search="", category="All"):
 
 # 【类别选项查询】读取数据库中已有的产品类别，并整理成下拉菜单选项。
 def fetch_categories():
+    # Product ID 自动编号：A001、A002、B001
+def generate_product_code(category):
+    products = fetch_products()
+    # 找出相同 Category 已经使用的字母
+    same_category = [
+        p for p in products
+        if p["category"].strip().lower() == category.strip().lower()
+        and p.get("product_code")]
+
+    if same_category:
+        prefix = same_category[0]["product_code"][0]
+    else:
+        used_letters = {
+            p["product_code"][0]
+            for p in products if p.get("product_code")}
+        prefix = next(
+            letter for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            if letter not in used_letters)
+
+    # 找出相同字母已经使用的数字
+    numbers = [
+        int(p["product_code"][1:])
+        for p in products
+        if p.get("product_code", "").startswith(prefix)
+        and p["product_code"][1:].isdigit()]
+
+    next_number = max(numbers, default=0) + 1
+
+    return f"{prefix}{next_number:03d}"
     rows = db().table("products").select("category").execute().data or []
     return sorted({r["category"] for r in rows})
 
@@ -88,8 +117,19 @@ def fetch_product(product_id):
 
 # 【新增产品】保存产品资料、初始库存和供应商；初始库存大于 0 时同时建立入库交易记录。
 def add_product(name, category, quantity, min_stock, price, suppliers, username):
-    payload = {"name": name.strip(), "category": category.strip(), "quantity": int(quantity),
-               "min_stock": int(min_stock), "price": float(price), "suppliers": ", ".join(parse_suppliers(suppliers)), "created_at": now_text()}
+
+    product_code = generate_product_code(category)
+
+    payload = {
+        "product_code": product_code,
+        "name": name.strip(),
+        "category": category.strip(),
+        "quantity": int(quantity),
+        "min_stock": int(min_stock),
+        "price": float(price),
+        "suppliers": ", ".join(parse_suppliers(suppliers)),
+        "created_at": now_text()}
+
     row = db().table("products").insert(payload).execute().data[0]
     if int(quantity) > 0:
         db().table("transactions").insert({
@@ -387,8 +427,22 @@ def product_page():
     products = fetch_products(search, category)
     if products:
         df = pd.DataFrame(products)
-        df["Stock Value (RM)"] = (df["quantity"] * df["price"]).round(2)
-        df["Status"] = df.apply(lambda r: "LOW STOCK" if r["quantity"] <= r["min_stock"] else "OK", axis=1)
+
+        df["Stock Value (RM)"] = (
+            df["quantity"] * df["price"]).round(2)
+
+        df["Status"] = df.apply(
+            lambda r: "LOW STOCK"
+            if r["quantity"] <= r["min_stock"] else "OK",
+            axis=1)
+
+        df = df.rename(columns={
+            "product_code": "Product ID",
+            "name": "Product",
+            "category": "Category"})
+
+        df = df.drop(columns=["id"], errors="ignore")
+
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
         st.info("No products match your search.")
@@ -435,7 +489,7 @@ def product_page():
         elif not products:
             st.info("There are no products to edit.")
         else:
-            options = {f'{p["id"]} | {p["name"]}': p["id"] for p in fetch_products()}
+            options = {f'{p.get("product_code", p["id"])} | {p["name"]}': p["id"]for p in fetch_products()}
             chosen = st.selectbox("Select product", list(options.keys()), key="edit_product_select")
             p = fetch_product(options[chosen])
             with st.form("edit_product_form"):
@@ -471,7 +525,7 @@ def product_page():
         elif not products:
             st.info("There are no products to delete.")
         else:
-            opts = {f'{p["id"]} | {p["name"]} (stock: {p["quantity"]})': p["id"] for p in fetch_products()}
+           opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p["id"]for p in fetch_products()}
             selected = st.selectbox("Select product", list(opts.keys()), key="delete_product_select")
             confirm = st.checkbox("I understand this product will be deleted.", key="confirm_delete_product")
             if st.button("Delete selected product", type="primary", disabled=not confirm):
@@ -487,7 +541,8 @@ def stock_page():
     if not products:
         st.info("Add a product before recording stock movement.")
         return
-    opts = {f'{p["id"]} | {p["name"]} (stock: {p["quantity"]})': p for p in products}
+   opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p
+           for p in products}
     # Keep product and supplier selectors outside the form so supplier options
     # update immediately when a different product is selected.
     selected = st.selectbox("Product", list(opts.keys()), key="stock_product_select")
