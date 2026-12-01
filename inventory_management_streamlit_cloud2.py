@@ -62,39 +62,40 @@ def fetch_products(search="", category="All"):
     return q.execute().data or []
 
 
-# 【类别选项查询】读取数据库中已有的产品类别，并整理成下拉菜单选项。
-def fetch_categories():
-    # Product ID 自动编号：A001、A002、B001
+# Product ID 自动编号：A001、A002、B001
 def generate_product_code(category):
     products = fetch_products()
+
     # 找出相同 Category 已经使用的字母
     same_category = [
         p for p in products
         if p["category"].strip().lower() == category.strip().lower()
-        and p.get("product_code")]
+        and p.get("product_code")
+    ]
 
     if same_category:
         prefix = same_category[0]["product_code"][0]
     else:
         used_letters = {
             p["product_code"][0]
-            for p in products if p.get("product_code")}
+            for p in products if p.get("product_code")
+        }
         prefix = next(
             letter for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            if letter not in used_letters)
+            if letter not in used_letters
+        )
 
     # 找出相同字母已经使用的数字
     numbers = [
         int(p["product_code"][1:])
         for p in products
         if p.get("product_code", "").startswith(prefix)
-        and p["product_code"][1:].isdigit()]
+        and p["product_code"][1:].isdigit()
+    ]
 
     next_number = max(numbers, default=0) + 1
 
     return f"{prefix}{next_number:03d}"
-    rows = db().table("products").select("category").execute().data or []
-    return sorted({r["category"] for r in rows})
 
 
 # 【供应商资料整理】把供应商文字或列表统一转换成去重后的供应商名称列表。
