@@ -520,7 +520,7 @@ def product_page():
                 update_product(p["id"], new_name, new_category, int(new_min), float(new_price), new_suppliers)
                 st.success("Product updated.")
                 st.rerun()
-             else:
+            else:
                 if user["role"] != "admin":
                     st.info("Only administrators can delete products.")
                 elif not products:
