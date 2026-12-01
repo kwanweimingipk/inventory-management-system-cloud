@@ -660,15 +660,27 @@ def history_page():
         return
 
     df = pd.DataFrame(txs)
-    product_code_map = {p["id"]: p.get("product_code", "") for p in fetch_products()}
-    df["Product ID"] = df["product_id"].map(product_code_map).fillna("")
+    product_code_map = {
+    p["id"]: p.get("product_code", str(p["id"]))
+    for p in fetch_products()}
+
+# Replace the original numeric product_id with A001, A002, etc.
+    df["product_id"] = (
+    df["product_id"]
+    .map(product_code_map)
+    .fillna(df["product_id"].astype(str)))
     df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce")
     df["kind"] = df["kind"].map({"IN": "Incoming", "OUT": "Outgoing"})
     df = df.rename(columns={
-        "id": "Transaction ID", "created_at": "Date / Time", "product_name": "Product",
-        "kind": "Type", "quantity": "Quantity", "price": "Unit Price (RM)",
-        "note": "Supplier", "username": "User"
-    })
+    "id": "Transaction ID",
+    "product_id": "Product ID",
+    "created_at": "Date / Time",
+    "product_name": "Product",
+    "kind": "Type",
+    "quantity": "Quantity",
+    "price": "Unit Price (RM)",
+    "note": "Supplier",
+    "username": "User"})
 
     st.markdown("### Filter and Export")
     date_values = df["Date / Time"].dropna()
