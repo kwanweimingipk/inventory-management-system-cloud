@@ -552,7 +552,7 @@ def stock_page():
     if not products:
         st.info("Add a product before recording stock movement.")
         return
-   opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p
+        opts = {f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p
            for p in products}
     # Keep product and supplier selectors outside the form so supplier options
     # update immediately when a different product is selected.
