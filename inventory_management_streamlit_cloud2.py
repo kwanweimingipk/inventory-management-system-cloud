@@ -520,32 +520,29 @@ def product_page():
                 update_product(p["id"], new_name, new_category, int(new_min), float(new_price), new_suppliers)
                 st.success("Product updated.")
                 st.rerun()
-     else:
-        if user["role"] != "admin":
-            st.info("Only administrators can delete products.")
-        elif not products:
-            st.info("There are no products to delete.")
-        else:
-            opts = {
-                f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p["id"]
-                for p in fetch_products()
-            }
+             else:
+                if user["role"] != "admin":
+                    st.info("Only administrators can delete products.")
+                elif not products:
+                    st.info("There are no products to delete.")
+                else:
+                    opts = {
+                    f'{p.get("product_code", p["id"])} | {p["name"]} (stock: {p["quantity"]})': p["id"]
+                    for p in fetch_products()}
 
-            selected = st.selectbox(
-                "Select product",
-                list(opts.keys()),
-                key="delete_product_select"
-            )
+                    selected = st.selectbox(
+                    "Select product",
+                    list(opts.keys()),
+                    key="delete_product_select")
 
-            confirm = st.checkbox(
-                "I understand this product will be deleted.",
-                key="confirm_delete_product"
-            )
+                    confirm = st.checkbox(
+                    "I understand this product will be deleted.",
+                    key="confirm_delete_product")
 
-            if st.button("Delete selected product", type="primary", disabled=not confirm):
-                delete_product(opts[selected])
-                st.success("Product deleted.")
-                st.rerun()
+                if st.button("Delete selected product", type="primary", disabled=not confirm):
+                    delete_product(opts[selected])
+                    st.success("Product deleted.")
+                    st.rerun()
 
 
 # 【Inbound / Outbound 入库出库页面】选择产品、供应商、进出库类型和数量，并提交库存交易。
