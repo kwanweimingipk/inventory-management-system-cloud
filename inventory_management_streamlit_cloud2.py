@@ -219,12 +219,24 @@ def parse_tx_datetime(value):
 # 【AI 库存分析】优先调用 OpenAI 模型生成英文分析；API 不可用或没有 Key 时改用规则分析。
 def generate_ai_analysis(summary):
     """Generate fresh insights on each Analytics page run; use rules if no API key."""
-    prompt = (
-        "You are an inventory analyst. Analyze the following live inventory snapshot. "
-        "Write concise, practical insights in English with these headings: Overview, Stock Risks, Outbound Trends, Recommended Actions. "
-        "Only use the supplied data. Do not invent causes, forecasts, or numbers. "
-        "If data is insufficient, state that clearly. Data: " + str(summary)
-    )
+    prompt = f"""
+You are an inventory performance analyst.
+
+Analyze the inventory performance using the provided
+product and transaction data.
+
+Focus ONLY on:
+1. Top performing products.
+2. Fast-moving products.
+3. Slow-moving products.
+4. Product movement trends.
+5. Inventory performance improvement recommendations.
+
+Do not analyze unrelated topics such as financial
+performance, supplier management, or general stock risks.
+
+Provide clear findings and practical recommendations.
+"""
     try:
         api_key = st.secrets.get("OPENAI_API_KEY", "")
     except Exception:
