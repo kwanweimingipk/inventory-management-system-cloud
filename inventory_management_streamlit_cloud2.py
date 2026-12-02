@@ -518,13 +518,24 @@ def product_page():
         if submit:
             if not name.strip() or not category_new.strip():
                 st.error("Product name and category cannot be empty.")
+
             else:
                 try:
-                    add_product(name, category_new, int(quantity), int(min_stock), float(price), suppliers, user["username"])
+                    add_product(
+                        name,
+                        category_new,
+                        int(quantity),
+                        int(min_stock),
+                        float(price),
+                        suppliers,
+                        user["username"])
+
                     st.success("Product added successfully.")
                     st.rerun()
+
                 except Exception as e:
                     st.error(f"Could not add product: {e}")
+                    st.exception(e)
     elif action == "Edit product":
         if user["role"] != "admin":
             st.info("Only administrators can edit products.")
@@ -558,9 +569,21 @@ def product_page():
                 ))
                 save = st.form_submit_button("Save changes", type="primary")
             if save:
-                update_product(p["id"], new_name, new_category, int(new_min), float(new_price), new_suppliers)
-                st.success("Product updated.")
-                st.rerun()
+                try:
+                    update_product(
+                        p["id"],
+                        new_name,
+                        new_category,
+                        int(new_min),
+                        float(new_price),
+                        new_suppliers)
+
+                    st.success("Product updated successfully.")
+                    st.rerun()
+
+                except Exception as e:
+                    st.error(f"Could not update product: {e}")
+                    st.exception(e)
     else:
         if user["role"] != "admin":
             st.info("Only administrators can delete products.")
