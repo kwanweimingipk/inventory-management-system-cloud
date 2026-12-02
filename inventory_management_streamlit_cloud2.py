@@ -669,6 +669,11 @@ def history_page():
     df["product_id"]
     .map(product_code_map)
     .fillna(df["product_id"].astype(str)))
+    # Hide transactions without a valid Product ID
+    df = df[
+    df["product_id"].notna()
+    & ~df["product_id"].astype(str).str.strip().str.lower().isin(
+        ["", "none", "nan", "null"])].copy()
     df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce")
     df["kind"] = df["kind"].map({"IN": "Incoming", "OUT": "Outgoing"})
     df = df.rename(columns={
